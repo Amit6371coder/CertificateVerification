@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Blockchain Certificate Verification</title>
+
+    <!-- Font -->
+    <link href="https://fonts.googleapis.com/css2?family=Poppins&display=swap" rel="stylesheet">
+
+    <!-- Ethers -->
+    <script src="https://cdn.jsdelivr.net/npm/ethers@5.7.2/dist/ethers.umd.min.js"></script>
+
+    <!-- QR Code -->
+    <script src="https://cdn.jsdelivr.net/npm/qrcode/build/qrcode.min.js"></script>
+
+    <!-- PDF -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Poppins', sans-serif;
+            background: linear-gradient(135deg, #141e30, #243b55);
+            color: white;
+            text-align: center;
+        }
+
+        h1 {
+            margin-top: 20px;
+        }
+
+        .container {
+            display: flex;
+            justify-content: center;
+            gap: 20px;
+            flex-wrap: wrap;
+            margin-top: 30px;
+        }
+
+        .box {
+            background: rgba(255,255,255,0.1);
+            padding: 20px;
+            border-radius: 12px;
+            width: 300px;
+        }
+
+        input {
+            width: 90%;
+            padding: 10px;
+            margin: 8px;
+            border-radius: 8px;
+            border: none;
+        }
+
+        button {
+            padding: 10px 20px;
+            background: #00c6ff;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+        button:hover {
+            background: #00aaff;
+        }
+
+        #certificate {
+            margin-top: 20px;
+            background: white;
+            color: black;
+            padding: 20px;
+            border-radius: 10px;
+            display: inline-block;
+            width: 80%;
+        }
+
+        #certificate img {
+            width: 100%;
+            margin-top: 15px;
+            border-radius: 10px;
+        }
+    </style>
+</head>
+
+<body>
+
+<h1>🎓 Blockchain Certificate Verification</h1>
+<p>Secure | Tamper-Proof | Instant Verification</p>
+
+<button onclick="connectWallet()">🔗 Connect Wallet</button>
+
+<div class="container">
+
+    <!-- STORE -->
+    <div class="box">
+        <h3>Store Certificate</h3>
+
+        <input id="name" placeholder="Name"><br>
+        <input id="course" placeholder="Course"><br>
+        <input id="certId" placeholder="Certificate ID"><br>
+
+        <!-- Upload your real certificate -->
+        <input type="file" id="file" accept="image/*"><br>
+
+        <button onclick="store()">Store</button>
+    </div>
+
+    <!-- VERIFY -->
+    <div class="box">
+        <h3>Verify Certificate</h3>
+
+        <input id="verifyId" placeholder="Certificate ID"><br>
+        <button onclick="verify()">Verify</button>
+    </div>
+
+</div>
+
+<div id="result"></div>
+<canvas id="qrcode"></canvas>
+
+<br>
+<button id="downloadBtn" onclick="downloadPDF()" style="display:none;">
+    Download Certificate
+</button>
+
+<script>
+let provider, signer, contract;
+
+// Your deployed contract address
+const address = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
+
+// ABI
+const abi = [
+  "function storeCertificate(bytes32 hash, string name, string course)",
+  "function verifyCertificate(bytes32 hash) view returns (string, string, uint256)"
+];
+
+
+// CONNECT WALLET
+async function connectWallet() {
+    if (!window.ethereum) {
+        alert("Install MetaMask");
+        return;
+    }
+
+    await window.ethereum.request({ method: "eth_requestAccounts" });
+
+    provider = new ethers.providers.Web3Provider(window.ethereum);
+    signer = provider.getSigner();
+    contract = new ethers.Contract(address, abi, signer);
+
+    alert("Wallet Connected");
+}
+
+
+// STORE CERTIFICATE
+async function store() {
+    try {
+        const name = document.getElementById("name").value;
+        const course = document.getElementById("course").value;
+        const id = document.getElementById("certId").value;
+
+        // Save image locally
+        const file = document.getElementById("file").files[0];
+        if (file) {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                localStorage.setItem(id, e.target.result);
+            };
+            reader.readAsDataURL(file);
+        }
+
+        const hash = ethers.utils.keccak256(
+            ethers.utils.toUtf8Bytes(id)
+        );
+
+        const tx = await contract.storeCertificate(hash, name, course);
+        await tx.wait();
+
+        alert("Certificate stored on blockchain");
+
+        // QR with link
+        const link = window.location.origin + "/?id=" + id;
+        QRCode.toCanvas(document.getElementById("qrcode"), link);
+
+    } catch (err) {
+        alert(err.message);
+    }
+}
+
+
+// VERIFY CERTIFICATE
+async function verify() {
+    try {
+        const id = document.getElementById("verifyId").value;
+
+        const hash = ethers.utils.keccak256(
+            ethers.utils.toUtf8Bytes(id)
+        );
+
+        const result = await contract.verifyCertificate(hash);
+
+        if (!result[0]) {
+            document.getElementById("result").innerHTML = "❌ Certificate not found";
+            return;
+        }
+
+        const date = new Date(result[2] * 1000);
+
+        // Get stored image
+        const image = localStorage.getItem(id);
+
+        document.getElementById("result").innerHTML = `
+            <div id="certificate">
+                <h2>🎓 Certificate Verified</h2>
+                <p><b>Name:</b> ${result[0]}</p>
+                <p><b>Course:</b> ${result[1]}</p>
+                <p><b>Issued:</b> ${date}</p>
+
+                ${image ? `<img src="${image}">` : "<p>No certificate image</p>"}
+            </div>
+        `;
+
+        // QR link
+        const link = window.location.origin + "/?id=" + id;
+        QRCode.toCanvas(document.getElementById("qrcode"), link);
+
+        document.getElementById("downloadBtn").style.display = "inline-block";
+
+    } catch (err) {
+        alert(err.message);
+    }
+}
+
+
+// AUTO VERIFY FROM QR LINK
+window.onload = function () {
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get("id");
+
+    if (id) {
+        document.getElementById("verifyId").value = id;
+        verify();
+    }
+};
+
+
+// DOWNLOAD PDF
+async function downloadPDF() {
+    const element = document.getElementById("certificate");
+
+    const canvas = await html2canvas(element);
+    const imgData = canvas.toDataURL("image/png");
+
+    const pdf = new jspdf.jsPDF();
+    pdf.addImage(imgData, "PNG", 10, 10, 180, 100);
+    pdf.save("certificate.pdf");
+}
+</script>
+
+</body>
+</html>
